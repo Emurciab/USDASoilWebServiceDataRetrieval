@@ -1,8 +1,5 @@
 # USDASoilWebServiceDataRetrieval
 
-"""
-field_capacity_usda.py
-======================
 Query USDA Web Soil Survey (Soil Data Access API) for field capacity and
 related water-retention properties at any point in the contiguous US.
 
@@ -16,5 +13,4 @@ Output:
     - Depth-weighted averages per component
     - Map-unit-weighted summary
     - Key rootzone values (0-30 cm, 0-100 cm, full profile)
-"""
 
