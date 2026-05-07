@@ -152,14 +152,46 @@ def get_mapunit_info(mukey: str) -> list[dict]:
     return [dict(zip(cols, row)) for row in result["Table"][1:]]
 
 
+def get_component_props(mukey: str) -> list[dict]:
+    sql = (
+        "SELECT co.compname, co.comppct_r, co.majcompflag, "
+        "co.drainagecl, co.hydricrating, co.hydgrp, "
+        "co.nirrcapcl, co.slope_r, co.taxclname "
+        "FROM component co "
+        f"WHERE co.mukey = '{mukey}' "
+        "ORDER BY co.comppct_r DESC"
+    )
+    result = sda_query(sql)
+    if not result:
+        return []
+    cols = result["Table"][0]
+    numeric = {"comppct_r", "slope_r"}
+    rows = []
+    for row in result["Table"][1:]:
+        d = {}
+        for col, val in zip(cols, row):
+            if col in numeric:
+                d[col] = float(val) if val is not None and val != "" else None
+            else:
+                d[col] = val
+        rows.append(d)
+    return rows
+
+
 def get_horizon_data(mukey: str) -> list[dict]:
     sql = (
         "SELECT co.compname, co.comppct_r, "
         "ch.hzname, ch.hzdept_r, ch.hzdepb_r, "
         "ch.wthirdbar_l, ch.wthirdbar_r, ch.wthirdbar_h, "
-        "ch.wfifteenbar_r, ch.sandtotal_r, ch.claytotal_r, ch.dbthirdbar_r "
+        "ch.wfifteenbar_r, ch.wsatiated_r, "
+        "ch.sandtotal_r, ch.silttotal_r, ch.claytotal_r, "
+        "ch.dbthirdbar_r, ch.om_r, ch.ksat_r, "
+        "ch.ph1to1h2o_r, ch.cec7_r, ch.awc_r, ch.lep_r, "
+        "ctg.texdesc, "
+        "(SELECT SUM(cf.fragvol_r) FROM chfrags cf WHERE cf.chkey = ch.chkey) AS fragvol_r "
         "FROM component co "
         "INNER JOIN chorizon ch ON ch.cokey = co.cokey "
+        "LEFT OUTER JOIN chtexturegrp ctg ON ctg.chkey = ch.chkey AND ctg.rvindicator = 'Yes' "
         f"WHERE co.mukey = '{mukey}' "
         "ORDER BY co.comppct_r DESC, ch.hzdept_r ASC"
     )
@@ -170,7 +202,10 @@ def get_horizon_data(mukey: str) -> list[dict]:
     numeric = {
         "comppct_r", "hzdept_r", "hzdepb_r",
         "wthirdbar_l", "wthirdbar_r", "wthirdbar_h",
-        "wfifteenbar_r", "sandtotal_r", "claytotal_r", "dbthirdbar_r"
+        "wfifteenbar_r", "wsatiated_r",
+        "sandtotal_r", "silttotal_r", "claytotal_r",
+        "dbthirdbar_r", "om_r", "ksat_r",
+        "ph1to1h2o_r", "cec7_r", "awc_r", "lep_r", "fragvol_r"
     }
     rows = []
     for row in result["Table"][1:]:
@@ -256,7 +291,7 @@ def fmt(v, decimals=1, pct=False):
     return f"{v:.{decimals}f}"
 
 
-def print_report(lat, lon, mukey, mu_info, horizons):
+def print_report(lat, lon, mukey, mu_info, horizons, comp_props):
     site_str = f"{abs(lat):.4f}°{'N' if lat >= 0 else 'S'}  {abs(lon):.4f}°{'E' if lon >= 0 else 'W'}"
     mu_name  = mu_info[0]["muname"] if mu_info else "Unknown"
 
@@ -350,6 +385,52 @@ def print_report(lat, lon, mukey, mu_info, horizons):
         print(f"    Plant Avail. Water:    {fmt(paw_d, 2, pct=True)}")
         print(f"    AWC (mm of water):     {fmt(aw_d, 1)} mm")
 
+    # --- Component properties ---
+    if comp_props:
+        print()
+        print("=" * W)
+        print("  COMPONENT PROPERTIES")
+        print(f"  {'Component':<14} {'%':>4}  {'Drainage':<18} {'Hydric':<7} "
+              f"{'Hydro.Grp':>9} {'Slope%':>7}  {'Cap':>4}  Taxonomy")
+        print("  " + "-" * 95)
+        for cp in comp_props:
+            slp = fmt(cp.get("slope_r"), 1) if cp.get("slope_r") is not None else "N/A"
+            print(
+                f"  {str(cp.get('compname','')):<14} {cp.get('comppct_r') or 0:>4.0f}  "
+                f"{str(cp.get('drainagecl') or ''):<18} {str(cp.get('hydricrating') or ''):<7} "
+                f"{str(cp.get('hydgrp') or ''):<6} {slp:>7}  "
+                f"{str(cp.get('nirrcapcl') or ''):<5}  {str(cp.get('taxclname') or '')}"
+            )
+
+    # --- Soil physical & chemical characteristics (dominant component) ---
+    print()
+    print("=" * W)
+    print(f"  SOIL PHYSICAL & CHEMICAL CHARACTERISTICS — {dom_comp}")
+    print(f"  {'Hz':<8} {'Top':>4} {'Bot':>4}  {'Texture':<20}"
+          f"{'Sand%':>6} {'Silt%':>6} {'Clay%':>6} {'OM%':>5}"
+          f"  {'pH':>5} {'CEC':>6} {'Ksat(µm/s)':>11} {'Frags%':>7} {'LEP%':>5} {'Sat.WC%':>8} {'AWC(in/in)':>11}")
+    print("  " + "-" * 117)
+    for r in dom_rows:
+        tex = str(r.get("texdesc") or "")[:19]
+        print(
+            f"  {r['hzname']:<8} {r['hzdept_r']:>4.0f} {r['hzdepb_r']:>4.0f}  "
+            f"{tex:<20}"
+            f"{fmt(r.get('sandtotal_r'), 1):>6} "
+            f"{fmt(r.get('silttotal_r'), 1):>6} "
+            f"{fmt(r.get('claytotal_r'), 1):>6} "
+            f"{fmt(r.get('om_r'),        2):>5}  "
+            f"{fmt(r.get('ph1to1h2o_r'),1):>5} "
+            f"{fmt(r.get('cec7_r'),      1):>6} "
+            f"{fmt(r.get('ksat_r'),      2):>11} "
+            f"{fmt(r.get('fragvol_r'),   1):>7} "
+            f"{fmt(r.get('lep_r'),       1):>5} "
+            f"{fmt(r.get('wsatiated_r'), 1):>8} "
+            f"{fmt(r.get('awc_r'),       3):>11}"
+        )
+    print()
+    print("  Units: Sand/Silt/Clay/OM/Frags/LEP = %;  pH = std units;  CEC = meq/100g;")
+    print("         Ksat = µm/s;  Sat.WC = gravimetric % (g/100g);  AWC (SSURGO) = in/in")
+
     print()
     print("  Definitions:")
     print("    FC  = wthirdbar_r   (gravimetric water at 1/3 bar = 33 kPa)")
@@ -376,14 +457,15 @@ def main():
         sys.exit(1)
     print(f"Map unit key: {mukey}")
 
-    mu_info  = get_mapunit_info(mukey)
-    horizons = get_horizon_data(mukey)
+    mu_info    = get_mapunit_info(mukey)
+    comp_props = get_component_props(mukey)
+    horizons   = get_horizon_data(mukey)
 
     if not horizons:
         print("ERROR: No horizon data returned for this map unit.")
         sys.exit(1)
 
-    print_report(lat, lon, mukey, mu_info, horizons)
+    print_report(lat, lon, mukey, mu_info, horizons, comp_props)
 
 
 if __name__ == "__main__":
