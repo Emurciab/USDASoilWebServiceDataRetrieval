@@ -56,9 +56,16 @@ def dms_to_dd(dms_str: str, hemisphere: str = "") -> float:
     return dd
 
 
+def _looks_like_coord(s: str) -> bool:
+    """Return True if the string could plausibly be a coordinate argument."""
+    s = s.strip()
+    # Accept: digits, leading +/-, degree symbols, N/S/E/W suffixes
+    return bool(re.match(r'^[+\-]?\d', s) or re.search(r'\d.*[NSEWnsew°\'"]', s))
+
+
 def parse_coords(args):
     """Return (lat_dd, lon_dd) from sys.argv[1:] or user input."""
-    if len(args) == 2:
+    if len(args) == 2 and _looks_like_coord(args[0]) and _looks_like_coord(args[1]):
         # Try decimal degrees first
         try:
             lat = float(args[0])
